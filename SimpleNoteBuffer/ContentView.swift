@@ -1,9 +1,10 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The window: the slots in a glass column at one side, the clipboard in a
-/// glass column at the other, and between them a row of verbs, the page
-/// and a status line. The window has no title bar of its own — the columns
+/// glass column at the other, and between them the page, with its verbs at
+/// the head and a status line at the foot. The window has no title bar of its own — the columns
 /// run up under the traffic lights.
 struct ContentView: View {
     let store: SlotStore
@@ -17,52 +18,25 @@ struct ContentView: View {
     @AppStorage(Preferences.clipboardWidthKey) private var clipboardWidth = 224.0
 
     /// Room for the traffic lights over the slots.
-    private static let lightsRoom: CGFloat = 30
+    private static let lightsRoom: CGFloat = 34
 
     var body: some View {
         let theme = Theme.of(scheme)
-        // One sheet of glass under the whole window; the page floats on it
-        // as a card, the slots and the clipboard lie on the glass itself.
+        let hue = Theme.hue(store.selected)
+        // One sheet of glass under the whole window, with a breath of the
+        // slot's colour in it; the page lies on it as the top of a pile, the
+        // slots and the clipboard on the glass itself.
         HStack(spacing: 0) {
             tabs(theme)
                 .frame(width: slotsWidth)
 
             ColumnGrip(width: $slotsWidth, range: 120...340, grows: .trailing)
 
-            VStack(spacing: 0) {
-                HStack(spacing: 0) {
-                    verbs(theme)
-                    Spacer(minLength: 8)
-                }
-                .padding(.horizontal, 10)
-                .padding(.top, 7)
-                .padding(.bottom, showsLabels ? 6 : 7)
-                .background(theme.bar.gesture(WindowDragGesture()))
-
-                Rectangle().fill(theme.stroke).frame(height: 1)
-
-                EditorView(controller: controller, slot: store.selected)
-                    .background(theme.page)
-
-                Rectangle().fill(theme.stroke).frame(height: 1)
-
-                HStack(spacing: 10) {
-                    Text(status)
-                    Spacer()
-                    appearanceSwitch(theme)
-                }
-                .font(.system(size: 11))
-                .foregroundStyle(theme.ink.opacity(0.5))
-                .padding(.leading, 14)
-                .padding(.trailing, 8)
-                .padding(.vertical, 5)
-                .background(theme.bar)
-            }
-            .frame(minWidth: 380)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(theme.stroke, lineWidth: 1))
-            .padding(.vertical, 8)
-            .padding(.trailing, showsClipboard ? 0 : 8)
+            page(theme, hue)
+                .frame(minWidth: 380)
+                .padding(.top, 16)
+                .padding(.bottom, 10)
+                .padding(.trailing, showsClipboard ? 0 : 10)
 
             if showsClipboard {
                 ColumnGrip(width: $clipboardWidth, range: 160...460, grows: .leading)
@@ -71,12 +45,101 @@ struct ContentView: View {
             }
         }
         .frame(minHeight: 400)
-        .background(GlassBacking().ignoresSafeArea())
+        .background {
+            ZStack {
+                GlassBacking()
+                theme.veil
+                LinearGradient(colors: [hue.opacity(theme.isDark ? 0.15 : 0.17), hue.opacity(0.04)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+                    .animation(.easeOut(duration: 0.25), value: store.selected)
+            }
+            .ignoresSafeArea()
+        }
         .ignoresSafeArea(.container, edges: .top)
         .onAppear {
             controller.focus()
             clipboard.start()
         }
+    }
+
+    // MARK: - The page
+
+    /// The slot's sheet, with the edges of two more behind it.
+    private func page(_ theme: Theme, _ hue: Color) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        return VStack(spacing: 0) {
+            verbs(theme, hue)
+                .padding(.horizontal, 12)
+                .padding(.top, 12)
+                .padding(.bottom, 8)
+                .background(Color.clear.contentShape(Rectangle()).gesture(WindowDragGesture()))
+
+            EditorView(controller: controller, slot: store.selected)
+                // No rule between the bar and the text: what scrolls under
+                // the bar fades out instead.
+                .mask {
+                    VStack(spacing: 0) {
+                        LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 8)
+                        Rectangle()
+                        LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 8)
+                    }
+                }
+                .overlay { if !store.isFilled(store.selected) { blank(theme, hue) } }
+
+            HStack(spacing: 7) {
+                Circle().fill(store.isFilled(store.selected) ? hue : theme.ink.opacity(0.2)).frame(width: 6, height: 6)
+                Text(status)
+                Spacer()
+                appearanceSwitch(theme)
+            }
+            .font(.system(size: 11))
+            .foregroundStyle(theme.ink.opacity(0.5))
+            .padding(.leading, 20)
+            .padding(.trailing, 10)
+            .padding(.top, 4)
+            .padding(.bottom, 9)
+        }
+        .background {
+            ZStack(alignment: .top) {
+                theme.page
+                LinearGradient(colors: [hue.opacity(theme.isDark ? 0.13 : 0.09), hue.opacity(0)], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 150)
+            }
+        }
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(theme.stroke, lineWidth: 1))
+        .background(alignment: .top) {
+            ZStack(alignment: .top) {
+                sheet(theme, inset: 24, up: 9, strength: 0.4)
+                sheet(theme, inset: 12, up: 4.5, strength: 0.7)
+                shape.fill(theme.page).shadow(color: .black.opacity(theme.isDark ? 0.35 : 0.13), radius: 9, y: 3)
+            }
+        }
+    }
+
+    private func sheet(_ theme: Theme, inset: CGFloat, up: CGFloat, strength: Double) -> some View {
+        UnevenRoundedRectangle(topLeadingRadius: 12, topTrailingRadius: 12, style: .continuous)
+            .fill(theme.pile.opacity(strength))
+            .overlay(UnevenRoundedRectangle(topLeadingRadius: 12, topTrailingRadius: 12, style: .continuous)
+                .strokeBorder(theme.stroke, lineWidth: 1))
+            .frame(height: 40)
+            .padding(.horizontal, inset)
+            .offset(y: -up)
+    }
+
+    /// What an empty slot says of itself; a click goes through to the text.
+    private func blank(_ theme: Theme, _ hue: Color) -> some View {
+        VStack(spacing: 6) {
+            Text(verbatim: "\(store.selected + 1)")
+                .font(.system(size: 92, weight: .thin, design: .rounded))
+                .foregroundStyle(hue.opacity(theme.isDark ? 0.75 : 0.6))
+            Text("Type here, or ⌘V to paste")
+                .font(.system(size: 12))
+                .foregroundStyle(theme.ink.opacity(0.4))
+        }
+        .padding(.bottom, 24)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
     private var status: String {
@@ -86,10 +149,12 @@ struct ContentView: View {
         return "\(slot) · " + (count == 1 ? "1 character" : "\(count.formatted()) characters")
     }
 
-    /// The slots, top to bottom: a filled one wears a number in the system's
-    /// accent and shows its first line, the chosen one stands on a plate.
+    // MARK: - The slots
+
+    /// The slots, top to bottom: a filled one wears its number in its colour
+    /// and shows its first line, the chosen one stands on a plate.
     private func tabs(_ theme: Theme) -> some View {
-        VStack(spacing: 3) {
+        VStack(spacing: 2) {
             Color.clear.frame(height: Self.lightsRoom).contentShape(Rectangle()).gesture(WindowDragGesture())
             ForEach(0..<SlotStore.count, id: \.self) { index in
                 SlotRow(index: index, chosen: index == store.selected, filled: store.isFilled(index),
@@ -126,48 +191,61 @@ struct ContentView: View {
         }
     }
 
-    private func verbs(_ theme: Theme) -> some View {
-        let empty = !store.isFilled(store.selected)
-        let wordless = !store.hasWords[store.selected]
-        return HStack(spacing: 2) {
-            verb("doc.on.clipboard", "Paste", "Paste — ⌘V", theme) { controller.paste() }
-            verb("text.badge.plus", "Paste Plain", "Paste as Plain Text — ⌥⇧⌘V", theme) { controller.pastePlain() }
-            divider(theme)
-            verb("doc.on.doc", "Copy", "Copy the selection, or the whole slot — ⇧⌘C", theme, off: empty) { controller.copy() }
-            verb("text.alignleft", "Copy Plain", "Copy as Plain Text — ⌥⇧⌘C", theme, off: wordless) { controller.copyPlain() }
-            divider(theme)
-            verb("square.and.arrow.down", "Save", "Save to File… — ⌘S", theme, off: empty) { controller.save() }
-            divider(theme)
-            verb("trash", "Clear", "Clear Slot — ⇧⌘⌫", theme, off: empty) { controller.clear() }
+    // MARK: - The verbs
+
+    /// With their names where they are wanted and there is room for them.
+    private func verbs(_ theme: Theme, _ hue: Color) -> some View {
+        ViewThatFits(in: .horizontal) {
+            if showsLabels { verbs(theme, hue, named: true) }
+            verbs(theme, hue, named: false)
         }
     }
 
-    private func divider(_ theme: Theme) -> some View {
-        Rectangle().fill(theme.stroke).frame(width: 1, height: showsLabels ? 26 : 16).padding(.horizontal, 4)
+    private func verbs(_ theme: Theme, _ hue: Color, named: Bool) -> some View {
+        let empty = !store.isFilled(store.selected)
+        let wordless = !store.hasWords[store.selected]
+        return HStack(spacing: 7) {
+            VerbGroup(theme: theme) {
+                // In an empty slot this is what one has come for.
+                verb("doc.on.clipboard", "Paste", "Paste — ⌘V", theme, named, lit: empty ? hue : nil) { controller.paste() }
+                verb("text.badge.plus", "Plain", "Paste as Plain Text — ⌥⇧⌘V", theme, named) { controller.pastePlain() }
+            }
+            VerbGroup(theme: theme) {
+                verb("doc.on.doc", "Copy", "Copy the selection, or the whole slot — ⇧⌘C", theme, named, off: empty) { controller.copy() }
+                verb("text.alignleft", "Plain", "Copy as Plain Text — ⌥⇧⌘C", theme, named, off: wordless) { controller.copyPlain() }
+            }
+            Spacer(minLength: 0)
+            VerbGroup(theme: theme) {
+                verb("square.and.arrow.down", "Save", "Save to File… — ⌘S", theme, named, off: empty) { controller.save() }
+            }
+            VerbGroup(theme: theme) {
+                verb("trash", "Clear", "Clear Slot — ⇧⌘⌫", theme, named, off: empty) { controller.clear() }
+            }
+        }
     }
 
-    private func verb(_ symbol: String, _ label: String, _ help: String, _ theme: Theme, off: Bool = false,
-                      action: @escaping () -> Void) -> some View {
+    private func verb(_ symbol: String, _ label: String, _ help: String, _ theme: Theme, _ named: Bool,
+                      lit: Color? = nil, off: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            VStack(spacing: 3) {
+            HStack(spacing: 4) {
                 Image(systemName: symbol)
-                    .font(.system(size: 13))
-                    .frame(height: 16)
-                if showsLabels {
+                    .font(.system(size: 12, weight: .medium))
+                    .frame(width: 16)
+                if named {
                     Text(label)
-                        .font(.system(size: 10))
+                        .font(.system(size: 11.5, weight: .medium))
                         .lineLimit(1)
                         .fixedSize()
                 }
             }
-            .padding(.horizontal, showsLabels ? 7 : 6)
-            .padding(.vertical, 4)
-            .frame(minWidth: 28)
-            .contentShape(Rectangle())
+            .padding(.horizontal, named ? 7 : 8)
+            .frame(height: 26)
+            .contentShape(Capsule())
         }
-        .buttonStyle(VerbStyle(theme: theme))
+        .buttonStyle(VerbStyle(theme: theme, lit: lit))
         .disabled(off)
         .help(help)
+        .accessibilityLabel(help.components(separatedBy: " — ")[0])
     }
 
     /// Auto · Day · Night, in the status line.
@@ -181,9 +259,9 @@ struct ContentView: View {
                 } label: {
                     Image(systemName: setting.symbol)
                         .font(.system(size: 10, weight: chosen ? .semibold : .regular))
-                        .frame(width: 24, height: 16)
+                        .frame(width: 26, height: 18)
                         .foregroundStyle(theme.ink.opacity(chosen ? 0.9 : 0.45))
-                        .background(RoundedRectangle(cornerRadius: 4).fill(theme.ink.opacity(chosen ? 0.12 : 0)))
+                        .background(Capsule().fill(theme.ink.opacity(chosen ? 0.12 : 0)))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -191,7 +269,7 @@ struct ContentView: View {
             }
         }
         .padding(2)
-        .background(RoundedRectangle(cornerRadius: 6).fill(theme.ink.opacity(0.05)))
+        .background(Capsule().fill(theme.ink.opacity(0.06)))
     }
 }
 
@@ -254,32 +332,49 @@ private struct SlotRow: View {
     @State private var hovered = false
 
     var body: some View {
+        let hue = Theme.hue(index)
+        let badge = RoundedRectangle(cornerRadius: 7, style: .continuous)
+        let plate = RoundedRectangle(cornerRadius: 10, style: .continuous)
         Button(action: action) {
-            HStack(spacing: 8) {
+            HStack(spacing: 9) {
                 Text(index == 9 ? "0" : "\(index + 1)")
                     .font(.system(size: 11, weight: .semibold, design: .rounded))
                     .monospacedDigit()
-                    .frame(width: 20, height: 18)
-                    .foregroundStyle(filled ? Theme.onAccent : theme.ink.opacity(0.45))
-                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(filled ? Theme.accent : theme.ink.opacity(0.07)))
-                Text(filled ? preview : "Empty")
-                    .font(.system(size: 12))
+                    .frame(width: 22, height: 20)
+                    .foregroundStyle(filled ? .white : theme.ink.opacity(chosen ? 0.75 : 0.4))
+                    .background {
+                        if filled {
+                            badge.fill(hue.gradient)
+                        } else {
+                            badge.strokeBorder(theme.ink.opacity(chosen ? 0.3 : 0.14), lineWidth: 1)
+                        }
+                    }
+                // Ten times «Empty» is noise: an empty slot says it only when
+                // it is asked.
+                Text(filled ? preview : chosen || hovered ? "Empty" : "")
+                    .font(.system(size: 12, weight: chosen && filled ? .medium : .regular))
                     .lineLimit(1)
                     .truncationMode(.tail)
-                    .foregroundStyle(theme.ink.opacity(filled ? (chosen ? 0.95 : 0.75) : 0.3))
+                    .foregroundStyle(theme.ink.opacity(filled ? (chosen ? 0.95 : 0.75) : 0.4))
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 8)
-            .frame(height: 30)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(theme.ink.opacity(chosen ? 0.13 : hovered ? 0.06 : 0))
-            )
+            .padding(.horizontal, 7)
+            .frame(height: 33)
+            .background {
+                if chosen {
+                    plate.fill(hue.opacity(theme.isDark ? 0.26 : 0.17))
+                        .overlay(plate.strokeBorder(hue.opacity(theme.isDark ? 0.45 : 0.35), lineWidth: 1))
+                } else if hovered {
+                    plate.fill(theme.ink.opacity(0.06))
+                }
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
         .help("Slot \(index + 1) — ⌘\(index == 9 ? 0 : index + 1)")
+        .accessibilityLabel("Slot \(index + 1), \(filled ? preview : "empty")")
+        .accessibilityAddTraits(chosen ? .isSelected : [])
         // Everything the bar does, for this slot, under the right button.
         .contextMenu {
             Button("Paste", systemImage: "doc.on.clipboard") { verb(.paste) }
@@ -301,85 +396,118 @@ private struct ClipboardColumn: View {
     let theme: Theme
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("CLIPBOARD")
-                .font(.system(size: 10, weight: .semibold))
-                .kerning(0.8)
-                .foregroundStyle(theme.ink.opacity(0.45))
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .frame(height: 30, alignment: .bottom)
-                .contentShape(Rectangle())
-                .gesture(WindowDragGesture())
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: symbol)
+                    .font(.system(size: 11, weight: .medium))
+                    .frame(width: 16)
+                Text("Clipboard").font(.system(size: 12, weight: .semibold))
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(theme.ink.opacity(0.65))
+            // On the line of the page's verbs.
+            .frame(height: 26)
+            .padding(.top, 28)
+            .contentShape(Rectangle())
+            .gesture(WindowDragGesture())
             content
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 14)
+        .padding(.leading, 8)
+        .padding(.trailing, 14)
         .padding(.bottom, 12)
+    }
+
+    private var symbol: String {
+        switch clipboard.content {
+        case .empty, .other: return "clipboard"
+        case .concealed: return "lock"
+        case .text: return "text.alignleft"
+        case .image, .mixed: return "photo"
+        case .files: return "doc"
+        case .withheld: return "hand.raised"
+        }
     }
 
     @ViewBuilder private var content: some View {
         switch clipboard.content {
         case .empty:
-            note("Empty")
+            card { note("Empty") }
         case .concealed:
-            note("Concealed", "A password manager marked it; it is not read.")
+            card { note("Concealed", "A password manager marked it; it is not read.") }
         case .other:
-            note("Not text or a picture")
+            card { note("Not text or a picture") }
         case .text(let head, let characters):
+            card { words(head) }
             caption(characters == 1 ? "1 character" : "\(characters.formatted()) characters")
-            Text(head)
-                .font(.system(size: 11))
-                .foregroundStyle(theme.ink.opacity(0.8))
-                .lineSpacing(1.5)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .clipped()
         case .image(let image, let width, let height):
-            caption(width > 0 ? "Picture · \(width) × \(height)" : "Picture")
-            Image(nsImage: image)
-                .resizable()
-                .aspectRatio(contentMode: .fit)
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(theme.stroke, lineWidth: 1))
-                .frame(maxWidth: .infinity, alignment: .leading)
+            picture(image)
+            caption(width > 0 ? "\(width) × \(height)" : "Picture")
         case .mixed(let head, let characters, let pictures):
-            caption((characters == 1 ? "1 character" : "\(characters.formatted()) characters")
-                    + " · " + (pictures.count == 1 ? "1 picture" : "\(pictures.count) pictures"))
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 8) {
-                    if !head.isEmpty {
-                        Text(head)
-                            .font(.system(size: 11))
-                            .foregroundStyle(theme.ink.opacity(0.8))
-                            .lineLimit(8)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    ForEach(Array(pictures.enumerated()), id: \.offset) { _, picture in
-                        Image(nsImage: picture)
-                            .resizable()
-                            .aspectRatio(contentMode: .fit)
-                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(theme.stroke, lineWidth: 1))
-                    }
+                    if !head.isEmpty { card { words(head).lineLimit(8) } }
+                    ForEach(Array(pictures.enumerated()), id: \.offset) { _, image in picture(image) }
+                    caption((characters == 1 ? "1 character" : "\(characters.formatted()) characters")
+                            + " · " + (pictures.count == 1 ? "1 picture" : "\(pictures.count) pictures"))
                 }
             }
         case .files(let names):
-            caption(names.count == 1 ? "1 file" : "\(names.count) files")
-            VStack(alignment: .leading, spacing: 3) {
-                ForEach(Array(names.prefix(12).enumerated()), id: \.offset) { _, name in
-                    Text(name).font(.system(size: 11)).lineLimit(1).truncationMode(.middle)
-                        .foregroundStyle(theme.ink.opacity(0.8))
+            card {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(Array(names.prefix(12).enumerated()), id: \.offset) { _, name in
+                        HStack(spacing: 6) {
+                            Image(nsImage: NSWorkspace.shared.icon(for: UTType(filenameExtension: (name as NSString).pathExtension) ?? .data))
+                                .resizable()
+                                .frame(width: 16, height: 16)
+                            Text(name).font(.system(size: 11)).lineLimit(1).truncationMode(.middle)
+                                .foregroundStyle(theme.ink.opacity(0.8))
+                        }
+                    }
                 }
             }
+            caption(names.count == 1 ? "1 file" : "\(names.count) files")
         case .withheld(let kind):
-            note(kind, "macOS asks before this app reads the clipboard. Allow it once in Settings to see the preview.")
-            Button("Clipboard Privacy Settings…") { NSWorkspace.shared.open(ClipboardPeek.privacySettings) }
-                .buttonStyle(.link)
-                .font(.system(size: 11))
+            card {
+                VStack(alignment: .leading, spacing: 8) {
+                    note(kind, "macOS asks before this app reads the clipboard. Allow it once in Settings to see the preview.")
+                    Button("Clipboard Privacy Settings…") { NSWorkspace.shared.open(ClipboardPeek.privacySettings) }
+                        .buttonStyle(.link)
+                        .font(.system(size: 11))
+                }
+            }
         }
     }
 
+    private func card(@ViewBuilder _ inside: () -> some View) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        return inside()
+            .padding(11)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(shape.fill(theme.page.opacity(theme.isDark ? 0.55 : 0.7)))
+            .overlay(shape.strokeBorder(theme.stroke, lineWidth: 1))
+    }
+
+    private func words(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 11))
+            .foregroundStyle(theme.ink.opacity(0.8))
+            .lineSpacing(2)
+    }
+
+    private func picture(_ image: NSImage) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        return Image(nsImage: image)
+            .resizable()
+            .aspectRatio(contentMode: .fit)
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(theme.stroke, lineWidth: 1))
+            .shadow(color: .black.opacity(theme.isDark ? 0.3 : 0.12), radius: 6, y: 2)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     private func caption(_ text: String) -> some View {
-        Text(text).font(.system(size: 10)).foregroundStyle(theme.ink.opacity(0.45))
+        Text(text).font(.system(size: 10.5)).foregroundStyle(theme.ink.opacity(0.45)).padding(.leading, 2)
     }
 
     private func note(_ title: String, _ detail: String? = nil) -> some View {
@@ -406,19 +534,33 @@ private struct GlassBacking: NSViewRepresentable {
     func updateNSView(_ view: NSVisualEffectView, context: Context) {}
 }
 
-/// A toolbar verb that answers the pointer and the press.
+/// Verbs that belong together, in one capsule.
+private struct VerbGroup<Content: View>: View {
+    let theme: Theme
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        HStack(spacing: 0) { content }
+            .padding(2)
+            .background(Capsule(style: .circular).fill(theme.ink.opacity(theme.isDark ? 0.07 : 0.05)))
+            .overlay(Capsule(style: .circular).strokeBorder(theme.ink.opacity(0.06), lineWidth: 1))
+    }
+}
+
+/// A verb that answers the pointer and the press; a lit one stands out.
 private struct VerbStyle: ButtonStyle {
     let theme: Theme
+    let lit: Color?
     @Environment(\.isEnabled) private var enabled
     @State private var hovered = false
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .foregroundStyle(theme.ink.opacity(enabled ? 0.8 : 0.25))
-            .background(
-                RoundedRectangle(cornerRadius: 6)
-                    .fill(theme.ink.opacity(configuration.isPressed ? 0.16 : hovered && enabled ? 0.08 : 0))
-            )
+            .foregroundStyle(lit == nil ? theme.ink.opacity(enabled ? 0.8 : 0.25) : .white)
+            .background {
+                if let lit { Capsule().fill(lit.gradient) }
+                Capsule().fill(theme.ink.opacity(configuration.isPressed ? 0.16 : hovered && enabled ? 0.08 : 0))
+            }
             .onHover { hovered = $0 }
     }
 }
